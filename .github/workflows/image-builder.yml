@@ -1,7 +1,7 @@
 #
 # https://github.com/P3TERX/Actions-OpenWrt
 #
-# File: .github/workflows/openwrt-bulder.yml
+# File: .github/workflows/image-builder.yml
 # Description: Build OpenWrt using GitHub Actions
 #
 # Copyright (c) 2019-2024 P3TERX <https://p3terx.com>
@@ -144,8 +144,52 @@ jobs:
         id: compile
         run: |
           cd openwrt
+          
+          # ============================================
+          # 修复 mtwifi-cfg Makefile 缩进问题
+          # ============================================
+          echo "=== Fixing mtwifi-cfg Makefile indentation ==="
+          
+          # 查找所有 mtwifi-cfg 的 Makefile
+          MTWIFI_MAKEFILES=$(find . -path "*/mtwifi-cfg/Makefile" -type f 2>/dev/null)
+          
+          if [ -n "$MTWIFI_MAKEFILES" ]; then
+            for file in $MTWIFI_MAKEFILES; do
+              echo "Processing: $file"
+              
+              # 备份原文件
+              cp "$file" "$file.bak"
+              
+              # 方法1: 将所有行首的空格/制表符统一转换为制表符
+              sed -i 's/^[[:space:]]\+/\t/' "$file"
+              
+              # 方法2: 专门修复第60行（根据错误信息）
+              if [ -f "$file" ]; then
+                # 检查文件行数是否足够
+                LINE_COUNT=$(wc -l < "$file")
+                if [ "$LINE_COUNT" -ge 60 ]; then
+                  sed -i '60s/^[[:space:]]\+/\t/' "$file"
+                  echo "  - Fixed line 60"
+                fi
+              fi
+              
+              # 验证修复是否成功
+              if grep -q "^[[:space:]]\+[a-z]" "$file"; then
+                echo "  WARNING: Still has spaces at line start, check manually"
+              else
+                echo "  ✓ Successfully fixed: $file"
+              fi
+            done
+          else
+            echo "No mtwifi-cfg Makefile found, skipping fix"
+          fi
+          
+          echo "=== Starting compilation ==="
           echo -e "$(nproc) thread compile"
+          
+          # 尝试多核编译，失败后降级到单核调试模式
           make -j$(nproc) || make -j1 || make -j1 V=s
+          
           grep '^CONFIG_TARGET.*DEVICE.*=y' .config | sed -r 's/.*DEVICE_(.*)=y/\1/' > DEVICE_NAME
           [ -s DEVICE_NAME ] && echo "DEVICE_NAME=$(cat DEVICE_NAME)" >> $GITHUB_ENV || echo "DEVICE_NAME=unknown" >> $GITHUB_ENV
           echo "FILE_DATE=$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
